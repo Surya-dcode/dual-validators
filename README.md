@@ -1,12 +1,12 @@
 # dual-validators
 
-Keep a Python validator (on the server) and a JavaScript validator (in the browser) for the same JSON document in exact agreement, using one spec and one shared set of test vectors.
+When a JSON document is checked in the browser and again on the server, the two validators are written by hand in two languages and drift apart, and bad data gets in through whichever side is weaker. dual-validators keeps a Python validator (on the server) and a JavaScript validator (in the browser) for the same document in exact agreement, using one spec and one shared set of test vectors.
 
 The example document is a diagram: `nodes`, `edges` between them, and `groups` of nodes. The pattern applies to any document that is edited in a browser and stored by a server.
 
 ## The problem
 
-A document that is edited in the browser and saved by a server usually gets checked twice: once in the browser, so the user sees a problem right away, and once on the server, because the server cannot trust what it receives. Those are two validators written by hand in two languages, and they drift.
+A document that is edited in the browser and saved by a server usually gets checked twice: once in the browser, so the user sees a problem right away, and once on the server, because the server cannot trust what it receives. That means two validators written by hand in two languages, and over time they drift apart.
 
 Drift lets bad data in through whichever side has the weaker check:
 
@@ -28,13 +28,13 @@ Each of these is a real way for the two sides to give different answers for the 
 
 ## The approach
 
-1. **One spec.** `spec/invariants.json` lists every invariant: its code, severity, repair policy, description and message. It also holds the default options and the exact set of characters that count as blank. Both implementations embed a copy (`scripts/sync_spec.py` writes them), and a test on each side checks that its copy matches.
-2. **One vector set.** `vectors/*.json` holds 45 documents, each with the issues it must produce, the repaired document and the list of changes. Both test suites load every file.
-3. **Two implementations** that mirror each other function by function: `src/dualval/` (Python, standard library only) and `js/src/` (plain ES modules, no dependencies). Each one registers its checks by code, and a test on each side checks that the registry holds exactly the spec's codes.
-4. **A coverage check.** `scripts/check_coverage.py` fails if a spec code has no vector, if either implementation has a check for a code that is not in the spec (or lacks one that is), or if an embedded spec copy is stale.
-5. **A fuzzer.** `scripts/fuzz_parity.py` generates random documents from a seed, runs both validators (Node through `js/cli.js`), and fails on any disagreement. It shrinks the failing document before printing it, so you get a few lines to debug instead of a page.
+1. One spec. `spec/invariants.json` lists every invariant: its code, severity, repair policy, description and message. It also holds the default options and the exact set of characters that count as blank. Both implementations embed a copy (`scripts/sync_spec.py` writes them), and a test on each side checks that its copy matches.
+2. One vector set. `vectors/*.json` holds 45 documents, each with the issues it must produce, the repaired document and the list of changes. Both test suites load every file.
+3. Two implementations. `src/dualval/` (Python, standard library only) and `js/src/` (plain ES modules, no dependencies) mirror each other function by function. Each one registers its checks by code, and a test on each side checks that the registry holds exactly the spec's codes.
+4. A coverage check. `scripts/check_coverage.py` fails if a spec code has no vector, if either implementation has a check for a code that is not in the spec (or lacks one that is), or if an embedded spec copy is stale.
+5. A fuzzer. `scripts/fuzz_parity.py` generates random documents from a seed, runs both validators (Node through `js/cli.js`), and fails on any disagreement. It shrinks the failing document before printing it, so you get a few lines to debug instead of a page.
 
-The vectors pin down the cases someone thought of. The fuzzer looks for the ones nobody thought of.
+The vectors pin down the cases someone thought of, and the fuzzer looks for the ones nobody did.
 
 ## Invariants
 
@@ -52,7 +52,7 @@ The vectors pin down the cases someone thought of. The fuzzer looks for the ones
 | `E_EMPTY_LABEL` | warning | `/nodes/0/label` | A label needs at least one character outside the spec's blank set. Missing and non-string labels also get the warning. |
 | `E_TOO_LARGE` | error | `/nodes` | At most `maxNodes` nodes (default 10000) and `maxEdges` edges (default 50000). |
 
-Shape is out of scope here. A collection that is not a list is treated as empty, and an item that is not an object is skipped. A JSON Schema check is the right tool for shape, and it would run before these invariants.
+These checks do not cover the document's shape. A collection that is not a list is treated as empty, and an item that is not an object is skipped. A JSON Schema check is the right tool for shape, and it would run before these invariants.
 
 ## Repair policy
 
@@ -65,10 +65,10 @@ A problem is repaired automatically only when the fix removes a reference that p
 | `E_DANGLING_EDGE` | fixed | Removes the edge. |
 | `E_GROUP_MEMBER_MISSING` | fixed | Removes the member entry. |
 | `E_NODE_IN_TWO_GROUPS` | fixed | Keeps the node in the first group that lists it and removes it from later groups. |
-| `E_DUP_ID` | refused | Which of the two is the real one? Renaming either could break references held elsewhere. |
+| `E_DUP_ID` | refused | There is no way to tell which of the two is the real one, and renaming either could break references held elsewhere. |
 | `E_BAD_NUMBER` | refused | Replacing NaN with 0 would hide a bug and move the node. |
 | `E_NEGATIVE_SIZE` | refused | Flipping the sign or clamping both change what the user drew. |
-| `E_SELF_LOOP` | refused | The edge may mean something. Removing it loses data. |
+| `E_SELF_LOOP` | refused | The edge may mean something, and removing it would lose data. |
 | `E_TOO_LARGE` | refused | There is no safe subset to drop. |
 | `E_EMPTY_LABEL` | refused | It is a warning, and there is no label to invent. |
 
@@ -128,20 +128,20 @@ pip install -e ".[flask]"
 flask --app examples/flask_save_guard.py run
 ```
 
-**Why the server checks again when the browser already did.** The browser check is there for the user. It is not a guarantee, because the browser is not the only writer and is not always running the current code. A tab opened last week still runs last week's validator. Scripts, imports, other services and anyone with `curl` never run the browser code at all. A request body can also carry values a browser could never send: Python's JSON parser accepts the bare token `NaN`, and the test suite sends one to show the endpoint refusing it. The server is the one place every write passes through, so it runs the full check on every save.
+The server checks again even though the browser already has. The browser check is there for the user, and it is not a guarantee, because the browser is not the only writer and is not always running the current code. A tab opened last week still runs last week's validator. Scripts, imports, other services and anyone with `curl` never run the browser code at all. A request body can also carry values a browser could never send: Python's JSON parser accepts the bare token `NaN`, and the test suite sends one to show the endpoint refusing it. The server is the one place every write passes through, so it runs the full check on every save.
 
 ## Adding a new invariant
 
 Suppose each node's `group` field should name a real group, and you want a code `E_UNKNOWN_GROUP` for that.
 
-1. **Spec.** Add an entry to `spec/invariants.json` with `code`, `severity`, `repair` (`"auto"` or `"refuse"`), `description` and `message`. Run `python scripts/sync_spec.py` to update both embedded copies.
-2. **Python.** Write `check_unknown_group(ctx)` in `src/dualval/validate.py`. It yields `(path, params)` pairs. Register it in `CHECKS`, in spec order. If the policy is `auto`, handle it in `src/dualval/repair.py` and add the code to `REPAIRS`.
-3. **JavaScript.** Write `checkUnknownGroup(ctx)` in `js/src/validate.js` the same way and register it in `CHECKS`. Mirror any repair in `js/src/repair.js`.
-4. **Vectors.** Add files to `vectors/` for the plain case and the edge cases you can think of (missing field, non-string value, ids that differ by case). For an `auto` code, include the repaired document and the changes.
-5. **Fuzzer.** If the rule reads a field the generator does not produce yet, add it to `make_doc` in `scripts/fuzz_parity.py`.
-6. **Run everything** (see below).
+1. Spec. Add an entry to `spec/invariants.json` with `code`, `severity`, `repair` (`"auto"` or `"refuse"`), `description` and `message`. Run `python scripts/sync_spec.py` to update both embedded copies.
+2. Python. Write `check_unknown_group(ctx)` in `src/dualval/validate.py`. It yields `(path, params)` pairs. Register it in `CHECKS`, in spec order. If the policy is `auto`, handle it in `src/dualval/repair.py` and add the code to `REPAIRS`.
+3. JavaScript. Write `checkUnknownGroup(ctx)` in `js/src/validate.js` the same way and register it in `CHECKS`. Mirror any repair in `js/src/repair.js`.
+4. Vectors. Add files to `vectors/` for the plain case and the edge cases you can think of (missing field, non-string value, ids that differ by case). For an `auto` code, include the repaired document and the changes.
+5. Fuzzer. If the rule reads a field the generator does not produce yet, add it to `make_doc` in `scripts/fuzz_parity.py`.
+6. Run everything (see below).
 
-Forgetting a step fails loudly:
+If you forget a step, a test or script fails:
 
 | You forgot | What fails |
 |---|---|
@@ -169,7 +169,7 @@ python scripts/fuzz_parity.py --n 2000 --seed 1
 
 The tests make no network calls. CI (`.github/workflows/ci.yml`) runs ruff and pytest on Python 3.11 and 3.12, `node --test` on Node 20, and the three parity scripts, including a fuzz run with a new seed each time. The seed is printed so a failure can be reproduced locally.
 
-To watch the fuzzer catch a drift, replace the body of `is_blank` in `src/dualval/_doc.py` with `return text.strip() == ""` and run it. It reports a disagreement and shrinks it to a single node whose label is one control character, such as `"\u001f"`, that Python strips and JavaScript does not.
+To watch the fuzzer catch a drift, replace the body of `is_blank` in `src/dualval/_doc.py` with `return text.strip() == ""` and run the fuzzer. It reports a disagreement and shrinks it to a single node whose label is one control character, such as `"\u001f"`, that Python strips and JavaScript does not.
 
 ## Layout
 
